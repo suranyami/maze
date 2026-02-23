@@ -2,8 +2,14 @@ services:
   maze:
     image: suranyami/maze:latest
     environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Australia/Sydney
       PHX_HOST: maze.suranyami.com
       PORT: "4000"
-      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?SECRET_KEY_BASE is required}
+      SECRET_KEY_BASE: XMoBMSTDqLRgaeZd503ImnwjySTQRjY241Y8BmzZkUgmpRAvDkHKKoCOLIG19YAQ
     x-ports:
       - maze.suranyami.com:4000/https
+    x-machines:
+      - itx
+      
