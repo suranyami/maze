@@ -24,6 +24,14 @@ defmodule MazeWeb.Components.MazeSvg do
     - Crossing (under-cell): over-corridor full-span lines + under-tunnel entry caps
 
   No explicit outer border or background rect; non-corridor areas are transparent.
+
+  ## Animation mode
+
+  When `current_cell` is non-nil the component renders an animation overlay:
+    - Grey background so unvisited cells appear grey
+    - White fills only for visited cells (those with at least one link)
+    - Blue centre rects for cells in `stack_cells`
+    - Green centre rect for `current_cell`
   """
 
   use Phoenix.Component
@@ -37,24 +45,64 @@ defmodule MazeWeb.Components.MazeSvg do
   Render the maze SVG.
 
   Assigns:
-    - `grid`      — `Maze.Grid.t()`
-    - `cell_size` — integer pixels per cell (default: 25)
+    - `grid`         — `Maze.Grid.t()`
+    - `cell_size`    — integer pixels per cell (default: 25)
+    - `show_shadows` — boolean (default: true)
+    - `current_cell` — cell ID of the active DFS cell, or nil (default: nil)
+    - `stack_cells`  — `MapSet` of cell IDs on the DFS stack, or nil (default: nil)
   """
   attr :grid, :map, required: true
   attr :cell_size, :integer, default: 25
   attr :show_shadows, :boolean, default: true
+  attr :current_cell, :any, default: nil
+  attr :stack_cells, :any, default: nil
 
   def render(assigns) do
     %{grid: grid, cell_size: cs} = assigns
     inset = cs * @inset_ratio
-    fills = compute_fills(grid, cs, inset)
+    animating = not is_nil(assigns.current_cell)
+
+    visited =
+      if animating do
+        grid.links
+        |> Enum.reduce(MapSet.new(), fn {a, b}, acc -> acc |> MapSet.put(a) |> MapSet.put(b) end)
+      else
+        nil
+      end
+
+    fills = compute_fills(grid, cs, inset, visited)
     shadows = if assigns.show_shadows, do: compute_shadows(grid, cs, inset), else: []
     lines = compute_lines(grid, cs, inset)
     width = grid.cols * cs
     height = grid.rows * cs
 
+    stack_overlays =
+      if animating and assigns.stack_cells do
+        Enum.map(MapSet.to_list(assigns.stack_cells), fn id ->
+          cell_centre_rect(grid, id, cs, inset)
+        end)
+      else
+        []
+      end
+
+    current_rect =
+      if animating do
+        [cell_centre_rect(grid, assigns.current_cell, cs, inset)]
+      else
+        []
+      end
+
     assigns =
-      assign(assigns, fills: fills, shadows: shadows, lines: lines, width: width, height: height)
+      assign(assigns,
+        fills: fills,
+        shadows: shadows,
+        lines: lines,
+        width: width,
+        height: height,
+        animating: animating,
+        stack_overlays: stack_overlays,
+        current_rect: current_rect
+      )
 
     ~H"""
     <svg
@@ -63,8 +111,25 @@ defmodule MazeWeb.Components.MazeSvg do
       viewBox={"0 0 #{@width} #{@height}"}
       xmlns="http://www.w3.org/2000/svg"
     >
+      <rect :if={@animating} width="100%" height="100%" fill="#e5e7eb" />
       <rect :for={{x, y, w, h} <- @fills} x={x} y={y} width={w} height={h} fill="white" />
       <rect :for={{x, y, w, h} <- @shadows} x={x} y={y} width={w} height={h} fill="black" />
+      <rect
+        :for={{x, y, w, h} <- @stack_overlays}
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        fill="#bfdbfe"
+      />
+      <rect
+        :for={{x, y, w, h} <- @current_rect}
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        fill="#4ade80"
+      />
       <line
         :for={{x1, y1, x2, y2} <- @lines}
         x1={x1}
@@ -83,22 +148,28 @@ defmodule MazeWeb.Components.MazeSvg do
   # Fill computation (white corridor rectangles)
   # ---------------------------------------------------------------------------
 
-  defp compute_fills(%Grid{} = grid, cs, inset) do
+  # `visited` is a MapSet of visited cell IDs (animation mode), or nil (normal mode).
+  defp compute_fills(%Grid{} = grid, cs, inset, visited) do
     Enum.flat_map(grid.cells, fn {id, cell} ->
-      x1 = cell.col * cs
-      x4 = x1 + cs
-      x2 = x1 + inset
-      x3 = x4 - inset
-
-      y1 = cell.row * cs
-      y4 = y1 + cs
-      y2 = y1 + inset
-      y3 = y4 - inset
-
-      if Grid.crossing?(grid, id) do
-        crossing_fills(x1, x2, x3, x4, y1, y2, y3, y4)
+      # In animation mode, skip fills for unvisited cells so they show grey background.
+      if not is_nil(visited) and not MapSet.member?(visited, id) do
+        []
       else
-        over_cell_fills(grid, id, cell, x1, x2, x3, x4, y1, y2, y3, y4)
+        x1 = cell.col * cs
+        x4 = x1 + cs
+        x2 = x1 + inset
+        x3 = x4 - inset
+
+        y1 = cell.row * cs
+        y4 = y1 + cs
+        y2 = y1 + inset
+        y3 = y4 - inset
+
+        if Grid.crossing?(grid, id) do
+          crossing_fills(x1, x2, x3, x4, y1, y2, y3, y4)
+        else
+          over_cell_fills(grid, id, cell, x1, x2, x3, x4, y1, y2, y3, y4)
+        end
       end
     end)
   end
@@ -186,6 +257,26 @@ defmodule MazeWeb.Components.MazeSvg do
         []
       end
     end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Overlay helpers (animation mode)
+  # ---------------------------------------------------------------------------
+
+  # Returns {x, y, w, h} for the inset centre rect of the given cell.
+  defp cell_centre_rect(grid, id, cs, inset) do
+    cell = grid.cells[id]
+    x1 = cell.col * cs
+    x4 = x1 + cs
+    x2 = x1 + inset
+    x3 = x4 - inset
+
+    y1 = cell.row * cs
+    y4 = y1 + cs
+    y2 = y1 + inset
+    y3 = y4 - inset
+
+    {x2, y2, x3 - x2, y3 - y2}
   end
 
   # ---------------------------------------------------------------------------

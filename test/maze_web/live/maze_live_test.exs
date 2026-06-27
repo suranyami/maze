@@ -64,7 +64,7 @@ defmodule MazeWeb.MazeLiveTest do
 
       html =
         view
-        |> form("form", %{rows: "10", cols: "10", cell_size: "30", weave_probability: "0.0"})
+        |> form("form[phx-submit='update_params']", %{rows: "10", cols: "10", cell_size: "30", weave_probability: "0.0"})
         |> render_submit()
 
       # 10 * 30 = 300
@@ -77,7 +77,7 @@ defmodule MazeWeb.MazeLiveTest do
 
       html =
         view
-        |> form("form", %{rows: "100", cols: "1", cell_size: "5", weave_probability: "2.0"})
+        |> form("form[phx-submit='update_params']", %{rows: "100", cols: "1", cell_size: "5", weave_probability: "2.0"})
         |> render_submit()
 
       # cols clamped to 5 (min), cell_size stays at 5 (min), weave clamped to 1.0
@@ -90,7 +90,7 @@ defmodule MazeWeb.MazeLiveTest do
 
       html =
         view
-        |> form("form", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
+        |> form("form[phx-submit='update_params']", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
         |> render_submit()
 
       assert html =~ "<line"
@@ -102,7 +102,7 @@ defmodule MazeWeb.MazeLiveTest do
 
       html =
         view
-        |> form("form", %{grid_type: "tri", rows: "5", cols: "8", cell_size: "20"})
+        |> form("form[phx-submit='update_params']", %{grid_type: "tri", rows: "5", cols: "8", cell_size: "20"})
         |> render_submit()
 
       assert html =~ "<line"
@@ -113,7 +113,7 @@ defmodule MazeWeb.MazeLiveTest do
       {:ok, view, _html} = live(conn, "/")
 
       view
-      |> form("form", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
+      |> form("form[phx-submit='update_params']", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
       |> render_submit()
 
       refute has_element?(view, ~s(input[name="weave_probability"]))
@@ -123,7 +123,7 @@ defmodule MazeWeb.MazeLiveTest do
       {:ok, view, _html} = live(conn, "/")
 
       view
-      |> form("form", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
+      |> form("form[phx-submit='update_params']", %{grid_type: "hex", rows: "5", cols: "5", cell_size: "20"})
       |> render_submit()
 
       refute has_element?(view, "button", "Shadows: on")

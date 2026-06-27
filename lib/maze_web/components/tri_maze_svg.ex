@@ -22,6 +22,13 @@ defmodule MazeWeb.Components.TriMazeSvg do
     - west wall (left side): (x_left, y_top) → (x_mid, y_bottom)
     - east wall (right side): (x_mid, y_bottom) → (x_right, y_top)
     - north wall (base): (x_left, y_top) → (x_right, y_top)
+
+  ## Animation mode
+
+  When `current_cell` is non-nil, the component renders animation overlays:
+    - Grey background for unvisited cells
+    - Blue triangle polygons for cells in `stack_cells`
+    - Green triangle polygon for `current_cell`
   """
 
   use Phoenix.Component
@@ -32,6 +39,8 @@ defmodule MazeWeb.Components.TriMazeSvg do
 
   attr :grid, :map, required: true
   attr :cell_size, :integer, default: 20
+  attr :current_cell, :any, default: nil
+  attr :stack_cells, :any, default: nil
 
   def render(assigns) do
     %{grid: grid, cell_size: cs} = assigns
@@ -41,8 +50,35 @@ defmodule MazeWeb.Components.TriMazeSvg do
     width = round((grid.cols + 1) * half_w)
     height = round(grid.rows * h)
 
+    animating = not is_nil(assigns.current_cell)
+
     lines = compute_lines(grid, half_w, h)
-    assigns = assign(assigns, lines: lines, width: width, height: height)
+
+    stack_polygons =
+      if animating and assigns.stack_cells do
+        Enum.map(MapSet.to_list(assigns.stack_cells), fn id ->
+          tri_points(grid.cells[id], half_w, h)
+        end)
+      else
+        []
+      end
+
+    current_polygon =
+      if animating do
+        [tri_points(grid.cells[assigns.current_cell], half_w, h)]
+      else
+        []
+      end
+
+    assigns =
+      assign(assigns,
+        lines: lines,
+        width: width,
+        height: height,
+        animating: animating,
+        stack_polygons: stack_polygons,
+        current_polygon: current_polygon
+      )
 
     ~H"""
     <svg
@@ -51,7 +87,9 @@ defmodule MazeWeb.Components.TriMazeSvg do
       viewBox={"0 0 #{@width} #{@height}"}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <rect width="100%" height="100%" fill="white" />
+      <rect width="100%" height="100%" fill={if @animating, do: "#e5e7eb", else: "white"} />
+      <polygon :for={pts <- @stack_polygons} points={pts} fill="#bfdbfe" />
+      <polygon :for={pts <- @current_polygon} points={pts} fill="#4ade80" />
       <line
         :for={{x1, y1, x2, y2} <- @lines}
         x1={x1}
@@ -125,5 +163,25 @@ defmodule MazeWeb.Components.TriMazeSvg do
         else: []
 
     west_wall ++ east_wall ++ north_wall
+  end
+
+  # Returns an SVG points string for the triangle at the given cell.
+  defp tri_points(cell, half_w, h) do
+    col = cell.col
+    row = cell.row
+    x_left = col * half_w
+    x_mid = (col + 1) * half_w
+    x_right = (col + 2) * half_w
+    y_top = row * h
+    y_bottom = (row + 1) * h
+
+    vertices =
+      if cell.upright do
+        [{x_left, y_bottom}, {x_right, y_bottom}, {x_mid, y_top}]
+      else
+        [{x_left, y_top}, {x_right, y_top}, {x_mid, y_bottom}]
+      end
+
+    Enum.map_join(vertices, " ", fn {x, y} -> "#{x},#{y}" end)
   end
 end

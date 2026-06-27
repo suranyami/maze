@@ -7,6 +7,14 @@ defmodule MazeWeb.MazeLive do
     - hexagonal    — pointy-top hex cells
     - triangular   — alternating up/down triangles
     - spectre      — aperiodic Smith–Myers–Kaplan–Goodman-Strauss monotile
+
+  ## Animation mode
+
+  Clicking "Animate" runs the Recursive Backtracker step-by-step, colouring:
+    - grey   — unvisited cells
+    - blue   — cells on the DFS backtrack stack
+    - green  — the currently active cell
+    - white  — carved corridors
   """
 
   use MazeWeb, :live_view
@@ -28,6 +36,7 @@ defmodule MazeWeb.MazeLive do
   @default_grid_type :rectangular
   @default_show_shadows true
   @default_spectre_depth 3
+  @default_animation_speed 50
 
   @impl true
   def mount(_params, _session, socket) do
@@ -40,6 +49,11 @@ defmodule MazeWeb.MazeLive do
       |> assign(:grid_type, @default_grid_type)
       |> assign(:show_shadows, @default_show_shadows)
       |> assign(:spectre_depth, @default_spectre_depth)
+      |> assign(:animating, false)
+      |> assign(:algo_state, nil)
+      |> assign(:animation_speed, @default_animation_speed)
+      |> assign(:current_cell, nil)
+      |> assign(:stack_cells, MapSet.new())
       |> generate_maze()
 
     {:ok, socket}
@@ -55,7 +69,7 @@ defmodule MazeWeb.MazeLive do
         <form phx-submit="update_params" class="flex flex-wrap gap-4 items-end">
           <div class="flex flex-col gap-1">
             <label class="text-sm font-medium">Grid type</label>
-            <select name="grid_type" class="select select-bordered">
+            <select name="grid_type" class="select select-bordered" disabled={@animating}>
               <option value="rectangular" selected={@grid_type == :rectangular}>Rectangular</option>
               <option value="hex" selected={@grid_type == :hex}>Hexagonal</option>
               <option value="tri" selected={@grid_type == :tri}>Triangular</option>
@@ -72,6 +86,7 @@ defmodule MazeWeb.MazeLive do
               min="5"
               max="500"
               class="input input-bordered w-20"
+              disabled={@animating}
             />
           </div>
 
@@ -84,6 +99,7 @@ defmodule MazeWeb.MazeLive do
               min="5"
               max="500"
               class="input input-bordered w-20"
+              disabled={@animating}
             />
           </div>
 
@@ -96,6 +112,7 @@ defmodule MazeWeb.MazeLive do
               min="5"
               max="60"
               class="input input-bordered w-24"
+              disabled={@animating}
             />
           </div>
 
@@ -109,6 +126,7 @@ defmodule MazeWeb.MazeLive do
               max="1"
               step="0.05"
               class="input input-bordered w-24"
+              disabled={@animating}
             />
           </div>
 
@@ -121,14 +139,24 @@ defmodule MazeWeb.MazeLive do
               min="2"
               max="4"
               class="input input-bordered w-20"
+              disabled={@animating}
             />
           </div>
 
-          <button type="submit" class="btn btn-primary">Apply</button>
+          <button type="submit" class="btn btn-primary" disabled={@animating}>Apply</button>
         </form>
 
-        <div class="flex gap-2 items-center">
-          <button phx-click="regenerate" class="btn btn-secondary">Regenerate</button>
+        <div class="flex flex-wrap gap-2 items-center">
+          <button phx-click="regenerate" class="btn btn-secondary" disabled={@animating}>
+            Regenerate
+          </button>
+
+          <%= if @animating do %>
+            <button phx-click="stop_animation" class="btn btn-warning">Stop</button>
+          <% else %>
+            <button phx-click="start_animation" class="btn btn-success">Animate</button>
+          <% end %>
+
           <button id="download-svg-btn" phx-hook=".DownloadSvg" class="btn btn-outline">
             Download SVG
           </button>
@@ -136,9 +164,26 @@ defmodule MazeWeb.MazeLive do
             :if={@grid_type == :rectangular}
             phx-click="toggle_shadows"
             class="btn btn-ghost btn-sm"
+            disabled={@animating}
           >
             Shadows: {if @show_shadows, do: "on", else: "off"}
           </button>
+
+          <div class="flex flex-col gap-1">
+            <label class="text-sm font-medium">Speed ({@animation_speed} ms/step)</label>
+            <form phx-change="set_speed">
+              <div id="speed-slider-wrapper" phx-update="ignore">
+                <input
+                  type="range"
+                  name="speed"
+                  min="1"
+                  max="500"
+                  value={@animation_speed}
+                  class="range range-sm w-40"
+                />
+              </div>
+            </form>
+          </div>
         </div>
 
         <script :type={Phoenix.LiveView.ColocatedHook} name=".DownloadSvg">
@@ -164,13 +209,34 @@ defmodule MazeWeb.MazeLive do
         <div id="maze-svg" class="overflow-auto">
           <%= case @grid_type do %>
             <% :rectangular -> %>
-              <MazeSvg.render grid={@grid} cell_size={@cell_size} show_shadows={@show_shadows} />
+              <MazeSvg.render
+                grid={@grid}
+                cell_size={@cell_size}
+                show_shadows={@show_shadows}
+                current_cell={@current_cell}
+                stack_cells={@stack_cells}
+              />
             <% :hex -> %>
-              <HexMazeSvg.render grid={@grid} cell_size={@cell_size} />
+              <HexMazeSvg.render
+                grid={@grid}
+                cell_size={@cell_size}
+                current_cell={@current_cell}
+                stack_cells={@stack_cells}
+              />
             <% :tri -> %>
-              <TriMazeSvg.render grid={@grid} cell_size={@cell_size} />
+              <TriMazeSvg.render
+                grid={@grid}
+                cell_size={@cell_size}
+                current_cell={@current_cell}
+                stack_cells={@stack_cells}
+              />
             <% :spectre -> %>
-              <SpectreMazeSvg.render grid={@grid} cell_size={@cell_size} />
+              <SpectreMazeSvg.render
+                grid={@grid}
+                cell_size={@cell_size}
+                current_cell={@current_cell}
+                stack_cells={@stack_cells}
+              />
           <% end %>
         </div>
       </div>
@@ -186,6 +252,11 @@ defmodule MazeWeb.MazeLive do
   @impl true
   def handle_event("toggle_shadows", _params, socket) do
     {:noreply, assign(socket, :show_shadows, not socket.assigns.show_shadows)}
+  end
+
+  @impl true
+  def handle_event("update_params", _params, %{assigns: %{animating: true}} = socket) do
+    {:noreply, socket}
   end
 
   @impl true
@@ -211,9 +282,105 @@ defmodule MazeWeb.MazeLive do
     {:noreply, socket}
   end
 
+  @impl true
+  def handle_event("start_animation", _params, socket) do
+    %{grid_type: grid_type, weave_probability: weave_prob} = socket.assigns
+
+    algo_opts =
+      case grid_type do
+        :rectangular -> [weave_probability: weave_prob]
+        :hex -> [weave_probability: 0.0]
+        :tri -> [weave_probability: 0.0]
+        :spectre -> [start: 0, weave_probability: 0.0]
+      end
+
+    empty_grid = build_empty_grid(socket)
+    algo_state = RecursiveBacktracker.init(empty_grid, algo_opts)
+    [start_cell | _] = algo_state.stack
+
+    socket =
+      socket
+      |> assign(:animating, true)
+      |> assign(:algo_state, algo_state)
+      |> assign(:grid, empty_grid)
+      |> assign(:current_cell, start_cell)
+      |> assign(:stack_cells, MapSet.new())
+
+    Process.send_after(self(), :animation_tick, socket.assigns.animation_speed)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("stop_animation", _params, socket) do
+    socket =
+      socket
+      |> assign(:animating, false)
+      |> assign(:algo_state, nil)
+      |> assign(:grid, build_empty_grid(socket))
+      |> assign(:current_cell, nil)
+      |> assign(:stack_cells, MapSet.new())
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("set_speed", %{"speed" => speed}, socket) do
+    {:noreply,
+     assign(socket, :animation_speed, parse_int(speed, @default_animation_speed, 1, 500))}
+  end
+
+  @impl true
+  def handle_info(:animation_tick, %{assigns: %{animating: false}} = socket) do
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_info(:animation_tick, socket) do
+    case RecursiveBacktracker.step(socket.assigns.algo_state) do
+      {:continue, new_state} ->
+        [current | rest] = new_state.stack
+
+        socket =
+          socket
+          |> assign(:algo_state, new_state)
+          |> assign(:grid, new_state.grid)
+          |> assign(:current_cell, current)
+          |> assign(:stack_cells, MapSet.new(rest))
+
+        Process.send_after(self(), :animation_tick, socket.assigns.animation_speed)
+        {:noreply, socket}
+
+      {:done, final_grid} ->
+        {:noreply,
+         assign(socket,
+           animating: false,
+           algo_state: nil,
+           grid: final_grid,
+           current_cell: nil,
+           stack_cells: MapSet.new()
+         )}
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Private
   # ---------------------------------------------------------------------------
+
+  defp build_empty_grid(socket) do
+    %{
+      rows: rows,
+      cols: cols,
+      grid_type: grid_type,
+      spectre_depth: spectre_depth
+    } = socket.assigns
+
+    case grid_type do
+      :rectangular -> Grid.new(rows, cols)
+      :hex -> HexGrid.new(rows, cols)
+      :tri -> TriGrid.new(rows, cols)
+      :spectre -> SpectreGrid.new(spectre_depth)
+    end
+  end
 
   defp generate_maze(socket) do
     %{

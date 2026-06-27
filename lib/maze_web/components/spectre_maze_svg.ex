@@ -8,6 +8,13 @@ defmodule MazeWeb.Components.SpectreMazeSvg do
 
   Coordinates are scaled by `cell_size` pixels per tile-edge unit and
   translated so the tiling fits within a white SVG canvas.
+
+  ## Animation mode
+
+  When `current_cell` is non-nil, the component renders animation overlays:
+    - Grey background for unvisited cells
+    - Blue 14-gon polygons for cells in `stack_cells`
+    - Green 14-gon polygon for `current_cell`
   """
 
   use Phoenix.Component
@@ -16,6 +23,8 @@ defmodule MazeWeb.Components.SpectreMazeSvg do
 
   attr :grid, :map, required: true
   attr :cell_size, :integer, default: 15
+  attr :current_cell, :any, default: nil
+  attr :stack_cells, :any, default: nil
 
   def render(assigns) do
     %{grid: grid, cell_size: scale} = assigns
@@ -23,13 +32,34 @@ defmodule MazeWeb.Components.SpectreMazeSvg do
     all_verts = Enum.flat_map(grid.cells, fn {_, cell} -> cell.vertices end)
     {ox, oy, svg_width, svg_height} = bounding_box(all_verts, scale)
 
+    animating = not is_nil(assigns.current_cell)
+
     lines = wall_lines(grid, scale, ox, oy)
+
+    stack_polygons =
+      if animating and assigns.stack_cells do
+        Enum.map(MapSet.to_list(assigns.stack_cells), fn id ->
+          spectre_points(grid.cells[id], scale, ox, oy)
+        end)
+      else
+        []
+      end
+
+    current_polygon =
+      if animating do
+        [spectre_points(grid.cells[assigns.current_cell], scale, ox, oy)]
+      else
+        []
+      end
 
     assigns =
       assign(assigns,
         lines: lines,
         width: svg_width,
-        height: svg_height
+        height: svg_height,
+        animating: animating,
+        stack_polygons: stack_polygons,
+        current_polygon: current_polygon
       )
 
     ~H"""
@@ -39,7 +69,9 @@ defmodule MazeWeb.Components.SpectreMazeSvg do
       viewBox={"0 0 #{@width} #{@height}"}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <rect width="100%" height="100%" fill="white" />
+      <rect width="100%" height="100%" fill={if @animating, do: "#e5e7eb", else: "white"} />
+      <polygon :for={pts <- @stack_polygons} points={pts} fill="#bfdbfe" />
+      <polygon :for={pts <- @current_polygon} points={pts} fill="#4ade80" />
       <line
         :for={{x1, y1, x2, y2} <- @lines}
         x1={x1}
@@ -95,5 +127,14 @@ defmodule MazeWeb.Components.SpectreMazeSvg do
 
   defp to_svg({x, y}, scale, ox, oy) do
     {(x - ox) * scale, (y - oy) * scale}
+  end
+
+  # Returns an SVG points string for the 14-gon of the given spectre cell.
+  defp spectre_points(cell, scale, ox, oy) do
+    cell.vertices
+    |> Enum.map_join(" ", fn v ->
+      {x, y} = to_svg(v, scale, ox, oy)
+      "#{x},#{y}"
+    end)
   end
 end

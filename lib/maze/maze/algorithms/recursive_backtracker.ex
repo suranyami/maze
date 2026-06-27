@@ -10,12 +10,77 @@ defmodule Maze.Algorithms.RecursiveBacktracker do
   Weaving support (over/under crossings) is available for grid modules that
   also implement `add_crossing/3`.  For hex and triangular grids,
   `weave_candidates/2` returns `[]` so weaving never occurs.
+
+  ## Stepwise API
+
+  Use `init/2` and `step/1` to drive the algorithm one DFS step at a time,
+  for animation purposes:
+
+      state = RecursiveBacktracker.init(grid, start: {0, 0})
+      {:continue, state} = RecursiveBacktracker.step(state)
+      # state.grid holds the in-progress grid
+      # state.stack holds [current_cell | rest_of_stack]
+
   """
 
   @default_weave_probability 0.3
 
+  defstruct [:grid, :mod, :stack, :weave_prob]
+
+  @type t :: %__MODULE__{
+          grid: struct(),
+          mod: module(),
+          stack: [term()],
+          weave_prob: float()
+        }
+
   @doc """
-  Run the algorithm on `grid` and return the modified grid.
+  Initialise a stepwise animation state without running the algorithm.
+
+  Returns a `%RecursiveBacktracker{}` struct that can be passed to `step/1`.
+
+  Options:
+    - `:start` — starting cell id (default: `{0, 0}`)
+    - `:weave_probability` — float controlling weave frequency (default: `#{@default_weave_probability}`)
+  """
+  @spec init(struct(), keyword()) :: t()
+  def init(%{__struct__: grid_mod} = grid, opts \\ []) do
+    start = Keyword.get(opts, :start, {0, 0})
+    weave_prob = Keyword.get(opts, :weave_probability, @default_weave_probability)
+    %__MODULE__{grid: grid, mod: grid_mod, stack: [start], weave_prob: weave_prob}
+  end
+
+  @doc """
+  Advance the DFS algorithm by one step.
+
+  Returns `{:done, grid}` when the maze is complete, or
+  `{:continue, new_state}` with the updated state.  When `:continue` is
+  returned, `new_state.stack` is always non-empty and `hd(new_state.stack)`
+  is the currently active cell.
+  """
+  @spec step(t()) :: {:done, struct()} | {:continue, t()}
+  def step(%__MODULE__{stack: []} = state), do: {:done, state.grid}
+
+  def step(%__MODULE__{} = state) do
+    %{grid: grid, mod: mod, stack: [current | rest], weave_prob: weave_prob} = state
+    candidates = select_candidates(grid, mod, current, weave_prob)
+
+    if candidates == [] do
+      # Backtrack: pop current off the stack
+      if rest == [] do
+        {:done, grid}
+      else
+        {:continue, %{state | stack: rest}}
+      end
+    else
+      chosen = Enum.random(candidates)
+      {new_grid, next_cell} = apply_move(grid, mod, current, chosen)
+      {:continue, %{state | grid: new_grid, stack: [next_cell, current | rest]}}
+    end
+  end
+
+  @doc """
+  Run the algorithm on `grid` and return the completed grid.
 
   The grid module is detected automatically from the struct type.
 
@@ -25,29 +90,18 @@ defmodule Maze.Algorithms.RecursiveBacktracker do
       move is attempted when available (default: `#{@default_weave_probability}`)
   """
   @spec on(struct(), keyword()) :: struct()
-  def on(%{__struct__: grid_mod} = grid, opts \\ []) do
-    start = Keyword.get(opts, :start, {0, 0})
-    weave_prob = Keyword.get(opts, :weave_probability, @default_weave_probability)
-
-    run(grid, grid_mod, [start], weave_prob)
+  def on(grid, opts \\ []) do
+    grid |> init(opts) |> run_to_completion()
   end
 
   # ---------------------------------------------------------------------------
   # Private
   # ---------------------------------------------------------------------------
 
-  # Stack is empty — done.
-  defp run(grid, _mod, [], _weave_prob), do: grid
-
-  defp run(grid, mod, [current | rest], weave_prob) do
-    candidates = select_candidates(grid, mod, current, weave_prob)
-
-    if candidates == [] do
-      run(grid, mod, rest, weave_prob)
-    else
-      chosen = Enum.random(candidates)
-      {new_grid, next_cell} = apply_move(grid, mod, current, chosen)
-      run(new_grid, mod, [next_cell, current | rest], weave_prob)
+  defp run_to_completion(state) do
+    case step(state) do
+      {:done, grid} -> grid
+      {:continue, state2} -> run_to_completion(state2)
     end
   end
 
