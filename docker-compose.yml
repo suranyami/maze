@@ -10,6 +10,3 @@ services:
       SECRET_KEY_BASE: XMoBMSTDqLRgaeZd503ImnwjySTQRjY241Y8BmzZkUgmpRAvDkHKKoCOLIG19YAQ
     x-ports:
       - maze.suranyami.com:4000/https
-    x-machines:
-      - itx
-      
